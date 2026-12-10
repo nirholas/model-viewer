@@ -199,8 +199,9 @@ export default class ModelViewerElementBase extends ReactiveElement {
   protected[$clearModelTimeout]: number|null = null;
 
   [$onSlotChange] = () => {
-    if (!this[$scene])
+    if (!this[$scene]) {
       return;
+    }
 
     const extraModels = Array.from(this.querySelectorAll('extra-model')) as
         Array<import('./features/extra-model.js').ExtraModelElement>;
@@ -212,7 +213,15 @@ export default class ModelViewerElementBase extends ReactiveElement {
     // modified its source set
     if (newExtraUrls.join(',') !== currentExtraUrls.join(',') ||
         extraModels.length !== currentExtraUrls.length) {
-      this[$updateSource]();
+      if (this.src == null && extraModels.length === 0) {
+        this[$loaded] = false;
+        this[$loadedTime] = 0;
+        this[$scene].reset();
+      } else {
+        this[$loaded] = false;
+        this[$loadedTime] = 0;
+        this[$updateSource]();
+      }
     }
   };
 
@@ -223,16 +232,15 @@ export default class ModelViewerElementBase extends ReactiveElement {
     const extraModels = Array.from(this.querySelectorAll('extra-model'));
     const childIndex = (extraModels as HTMLElement[]).indexOf(targetNode);
 
-    console.log(`[onExtraModelChanged] childIndex: ${childIndex} srcChanged: ${
-        customEv.detail.srcChanged} offset: ${customEv.detail.offset}`);
-
-    if (childIndex === -1)
+    if (childIndex === -1) {
       return;
+    }
 
     const modelIndex = this.src ? childIndex + 1 : childIndex;
 
     if (customEv.detail.srcChanged) {
       this[$loaded] = false;
+      this[$loadedTime] = 0;
       this[$updateSource]();
     } else {
       // Apply Transforms
@@ -334,7 +342,7 @@ export default class ModelViewerElementBase extends ReactiveElement {
               return;
             }
 
-            for (let entry of entries) {
+            for (const entry of entries) {
               if (entry.target === this) {
                 this[$updateSize](entry.contentRect);
               }
@@ -344,13 +352,11 @@ export default class ModelViewerElementBase extends ReactiveElement {
 
     if (HAS_INTERSECTION_OBSERVER) {
       this[$intersectionObserver] = new IntersectionObserver(entries => {
-        for (let entry of entries) {
+        for (const entry of entries) {
           if (entry.target === this) {
             const oldVisibility = this.modelIsVisible;
             this[$isElementInViewport] = entry.isIntersecting;
             this[$announceModelVisibility](oldVisibility);
-            console.log(`IntersectionObserver fired! isIntersecting: ${
-                entry.isIntersecting}`);
             if (this[$isElementInViewport] && !this.loaded) {
               this[$updateSource]();
             }
@@ -377,7 +383,7 @@ export default class ModelViewerElementBase extends ReactiveElement {
   }
 
   connectedCallback() {
-    super.connectedCallback && super.connectedCallback();
+    super.connectedCallback?.();
     if (HAS_RESIZE_OBSERVER) {
       this[$resizeObserver]!.observe(this);
     } else {
@@ -414,7 +420,7 @@ export default class ModelViewerElementBase extends ReactiveElement {
   }
 
   disconnectedCallback() {
-    super.disconnectedCallback && super.disconnectedCallback();
+    super.disconnectedCallback?.();
     if (HAS_RESIZE_OBSERVER) {
       this[$resizeObserver]!.unobserve(this);
     } else {
@@ -447,7 +453,7 @@ export default class ModelViewerElementBase extends ReactiveElement {
     }, CLEAR_MODEL_TIMEOUT_MS);
   }
 
-  updated(changedProperties: Map<string|number|symbol, any>) {
+  updated(changedProperties: Map<string|number|symbol, unknown>) {
     super.updated(changedProperties);
 
     // NOTE(cdata): If a property changes from values A -> B -> A in the space
@@ -526,7 +532,7 @@ export default class ModelViewerElementBase extends ReactiveElement {
     blobCanvas.width = outputWidth;
     blobCanvas.height = outputHeight;
     try {
-      return new Promise<Blob>(async (resolve, reject) => {
+      return new Promise<Blob>((resolve, reject) => {
         blobCanvas.getContext('2d')!.drawImage(
             this[$renderer].displayCanvas(this[$scene]),
             offsetX,
@@ -645,7 +651,7 @@ export default class ModelViewerElementBase extends ReactiveElement {
     const rootNode = this.getRootNode() as Document | ShadowRoot | null;
     // Only change the aria-label if <model-viewer> is currently focused:
     if (rootNode != null && rootNode.activeElement === this &&
-        this[$statusElement].textContent != status) {
+        this[$statusElement].textContent !== status) {
       this[$statusElement].textContent = status;
     }
   }
@@ -681,12 +687,8 @@ export default class ModelViewerElementBase extends ReactiveElement {
     const extraUrlsMatch =
         extraUrlsList.join(',') === (scene.extraUrls || []).join(',');
 
-    console.log(`[$updateSource] called! \nsrc: ${this.src}\nextraUrls: ${
-        extraUrlsList.join(',')}\nloaded: ${this.loaded}`);
-
     if (this.loaded || !this[$shouldAttemptPreload]() ||
         (this.src === scene.url && extraUrlsMatch)) {
-      console.log('[$updateSource] BAILING OUT EARLY!');
       return;
     }
 

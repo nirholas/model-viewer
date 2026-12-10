@@ -98,7 +98,7 @@ suite('ARRenderer', () => {
   const stubWebXrInterface = (arRenderer: ARRenderer) => {
     arRenderer.resolveARSession = async () => {
       class FakeSession extends EventTarget implements XRSession {
-        public renderState: XRRenderState = {
+        renderState: XRRenderState = {
           baseLayer: {
             getViewport: () => {
               return {x: 0, y: 0, width: 320, height: 240} as XRViewport
@@ -106,8 +106,7 @@ suite('ARRenderer', () => {
           } as unknown as XRLayer
         } as XRRenderState;
 
-        public hitTestSources: Set<XRHitTestSource> =
-            new Set<XRHitTestSource>();
+        hitTestSources: Set<XRHitTestSource> = new Set<XRHitTestSource>();
 
         async updateRenderState(_object: any) {
         }
@@ -240,6 +239,44 @@ suite('ARRenderer', () => {
       expect(scale.y).to.be.equal(1);
       expect(scale.z).to.be.equal(1);
     });
+
+    test(
+        'prevents default WebXR select when beforexrselect is triggered on interactive elements',
+        () => {
+          const button = document.createElement('button');
+          const event = new CustomEvent(
+              'beforexrselect', {bubbles: true, cancelable: true});
+          Object.defineProperty(event, 'composedPath', {
+            value: () => [button, (arRenderer as any).overlay]
+          });
+
+          let defaultPrevented = false;
+          event.preventDefault = () => {
+            defaultPrevented = true;
+          };
+
+          (arRenderer as any).overlay.dispatchEvent(event);
+          expect(defaultPrevented).to.be.equal(true);
+        });
+
+    test(
+        'does not prevent default WebXR select on non-interactive elements',
+        () => {
+          const div = document.createElement('div');
+          const event = new CustomEvent(
+              'beforexrselect', {bubbles: true, cancelable: true});
+          Object.defineProperty(event, 'composedPath', {
+            value: () => [div, (arRenderer as any).overlay]
+          });
+
+          let defaultPrevented = false;
+          event.preventDefault = () => {
+            defaultPrevented = true;
+          };
+
+          (arRenderer as any).overlay.dispatchEvent(event);
+          expect(defaultPrevented).to.be.equal(false);
+        });
 
     suite('presentation ends', () => {
       setup(async () => {

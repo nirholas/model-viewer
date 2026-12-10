@@ -25,10 +25,29 @@ const versions = {
   postprocessing: extractPackageVersion(effectsPkg, 'postprocessing'),
 };
 
+let localIp = 'localhost';
+try {
+  const interfaces = os.networkInterfaces();
+  for (const name of Object.keys(interfaces)) {
+    for (const iface of interfaces[name]) {
+      if (iface.family === 'IPv4' && !iface.internal) {
+        localIp = iface.address;
+        break;
+      }
+    }
+    if (localIp !== 'localhost') {
+      break;
+    }
+  }
+} catch {
+  // Fallback to localhost if network discovery fails
+}
+
 const replacements = {
   '{{THREEJS_VERSION}}': versions.three,
   '{{MODELVIEWER_VERSION}}': versions.modelViewer,
   '{{POSTPROCESSING_VERSION}}': versions.postprocessing,
+  '{{LOCAL_IP}}': localIp,
 };
 
 const mimeTypes = {
@@ -41,7 +60,8 @@ const mimeTypes = {
   '.svg': 'image/svg+xml',
   '.hdr': 'application/octet-stream',
   '.glb': 'model/gltf-binary',
-  '.webp': 'image/webp'
+  '.webp': 'image/webp',
+  '.usdz': 'model/vnd.usdz+zip'
 };
 
 const PORT = 8080;
@@ -52,7 +72,7 @@ const server = http.createServer((req, res) => {
   let safeUrl;
   try {
     safeUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  } catch (err) {
+  } catch {
     res.writeHead(400);
     res.end('Bad Request');
     return;
@@ -62,7 +82,7 @@ const server = http.createServer((req, res) => {
 
   try {
     url = decodeURIComponent(url);
-  } catch (err) {
+  } catch {
     res.writeHead(400);
     res.end('Bad Request');
     return;
@@ -110,7 +130,7 @@ const server = http.createServer((req, res) => {
       }
       filePath = path.join(filePath, 'index.html');
     }
-  } catch (e) {
+  } catch {
     // Ignore stat errors, let readFile handle ENOENT
   }
 
@@ -126,11 +146,11 @@ const server = http.createServer((req, res) => {
         res.end(`500 Internal Server Error: ${err.code}`, 'utf-8');
       }
     } else {
-      let contentType = mimeTypes[extname] || 'application/octet-stream';
+      const contentType = mimeTypes[extname] || 'application/octet-stream';
       res.writeHead(200, { 'Content-Type': contentType });
 
-      // Dynamically replace placeholders in HTML and JSON files!
-      if (extname === '.html' || extname === '.json') {
+      // Dynamically replace placeholders in HTML, JSON, and space-opera files!
+      if (extname === '.html' || extname === '.json' || filePath.endsWith('space-opera.js') || filePath.endsWith('constants.js')) {
         let text = content.toString('utf8');
         for (const [placeholder, value] of Object.entries(replacements)) {
           text = text.replaceAll(placeholder, value);
@@ -155,7 +175,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`- postprocessing: ${versions.postprocessing}\n`);
   console.log(`The server is currently listening for connections.`);
   console.log(`👉 Local:   http://localhost:${PORT}/`);
-  
+
   const interfaces = os.networkInterfaces();
   for (const name of Object.keys(interfaces)) {
     for (const iface of interfaces[name]) {

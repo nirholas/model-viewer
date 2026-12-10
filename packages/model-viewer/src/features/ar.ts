@@ -17,7 +17,7 @@ import {property} from 'lit/decorators.js';
 import {Object3D} from 'three';
 import {USDZExporter} from 'three/examples/jsm/exporters/USDZExporter.js';
 
-import {IS_AR_QUICKLOOK_CANDIDATE, IS_SCENEVIEWER_CANDIDATE, IS_WEBXR_AR_CANDIDATE} from '../constants.js';
+import {IS_AR_QUICKLOOK_CANDIDATE, IS_IOS_GSA, IS_SCENEVIEWER_CANDIDATE, IS_WEBXR_AR_CANDIDATE} from '../constants.js';
 import ModelViewerElementBase, {$needsRender, $progressTracker, $renderer, $scene, $shouldAttemptPreload, $updateSource} from '../model-viewer-base.js';
 import {enumerationDeserializer} from '../styles/deserializers.js';
 import {ARStatus, ARTracking} from '../three-components/ARRenderer.js';
@@ -26,6 +26,23 @@ import {Constructor, waitForEvent} from '../utilities.js';
 let isWebXRBlocked = false;
 let isSceneViewerBlocked = false;
 const noArViewerSigil = '#model-viewer-no-ar-fallback';
+
+// User-Agent Client Hints are not in TypeScript's DOM lib yet.
+interface NavigatorUAData {
+  getHighEntropyValues?
+      (hints: string[]): Promise<{formFactor?: string | string[]}>;
+}
+
+/** Whether the browser reports an XR headset form factor via UA-CH. */
+const isXRFormFactor = async(): Promise<boolean> => {
+  const {userAgentData} =
+      navigator as Navigator & {userAgentData?: NavigatorUAData};
+  if (userAgentData?.getHighEntropyValues == null) {
+    return false;
+  }
+  const {formFactor} = await userAgentData.getHighEntropyValues(['formFactor']);
+  return formFactor?.includes('XR') ?? false;
+};
 
 export type ARMode = 'quick-look'|'scene-viewer'|'webxr'|'none';
 
@@ -142,7 +159,7 @@ export const ARMixin = <T extends Constructor<ModelViewerElementBase>>(
     };
 
     private[$onARTap] = (event: Event) => {
-      if ((event as any).data == '_apple_ar_quicklook_button_tapped') {
+      if ((event as any).data === '_apple_ar_quicklook_button_tapped') {
         this.dispatchEvent(new CustomEvent('quick-look-button-tapped'));
       }
     };
@@ -175,7 +192,7 @@ export const ARMixin = <T extends Constructor<ModelViewerElementBase>>(
       this[$arAnchor].removeEventListener('message', this[$onARTap]);
     }
 
-    update(changedProperties: Map<string, any>) {
+    update(changedProperties: Map<string|number|symbol, unknown>) {
       super.update(changedProperties);
 
       if (changedProperties.has('arScale')) {
@@ -234,16 +251,12 @@ configuration or device capabilities');
               break;
             }
             if (value === 'scene-viewer' && !isSceneViewerBlocked &&
-                (IS_SCENEVIEWER_CANDIDATE ||
-                 ((navigator as any).userAgentData &&
-                  (navigator as any).userAgentData.getHighEntropyValues &&
-                  (await (navigator as any).userAgentData.getHighEntropyValues([
-                    'formFactor'
-                  ])).formFactor?.includes('XR')))) {
+                (IS_SCENEVIEWER_CANDIDATE || await isXRFormFactor())) {
               arMode = ARMode.SCENE_VIEWER;
               break;
             }
-            if (value === 'quick-look' && IS_AR_QUICKLOOK_CANDIDATE) {
+            if (value === 'quick-look' && IS_AR_QUICKLOOK_CANDIDATE &&
+                !IS_IOS_GSA) {
               arMode = ARMode.QUICK_LOOK;
               break;
             }
@@ -253,7 +266,7 @@ configuration or device capabilities');
         // The presence of ios-src overrides the absence of quick-look
         // ar-mode.
         if (arMode === ARMode.NONE && this.iosSrc != null &&
-            IS_AR_QUICKLOOK_CANDIDATE) {
+            IS_AR_QUICKLOOK_CANDIDATE && !IS_IOS_GSA) {
           arMode = ARMode.QUICK_LOOK;
         }
       }
@@ -277,8 +290,6 @@ configuration or device capabilities');
     }
 
     protected async[$enterARWithWebXR]() {
-      console.log('Attempting to present in AR with WebXR...');
-
       await this[$triggerLoad]();
 
       try {
@@ -331,7 +342,7 @@ configuration or device capabilities');
             'No src or extra-model provided for Scene Viewer fallback.');
         return;
       }
-      let modelUrl = new URL(firstSrc, location);
+      const modelUrl = new URL(firstSrc, location);
 
       // Note: While it would be ideal to export and pass a composited GLB for
       // multi-model scenes, Android's Scene Viewer app cannot securely read
@@ -341,8 +352,9 @@ configuration or device capabilities');
       // scene and gracefully degrade to serving only the base model's remote
       // URI.
 
-      if (modelUrl.hash)
+      if (modelUrl.hash) {
         modelUrl.hash = '';
+      }
       const params = new URLSearchParams(modelUrl.search);
 
       locationUrl.hash = noArViewerSigil;
@@ -394,7 +406,6 @@ configuration or device capabilities');
       self.addEventListener('hashchange', undoHashChange, {once: true});
 
       this[$arAnchor].setAttribute('href', intent);
-      console.log('Attempting to present in AR with Scene Viewer...');
       this[$arAnchor].click();
     }
 
@@ -407,7 +418,13 @@ configuration or device capabilities');
 
       this[$arButtonContainer].classList.remove('enabled');
 
-      const objectURL = generateUsdz ? await this.prepareUSDZ() : this.iosSrc!;
+      let objectURL: string;
+      try {
+        objectURL = generateUsdz ? await this.prepareUSDZ() : this.iosSrc!;
+      } catch (error) {
+        this[$arButtonContainer].classList.add('enabled');
+        throw error;
+      }
       const modelUrl = new URL(objectURL, self.location.toString());
 
       if (generateUsdz) {
@@ -446,10 +463,10 @@ configuration or device capabilities');
       // attach anchor to shadow DOM to ensure iOS16 ARQL banner click message
       // event propagation
       anchor.style.display = 'none';
-      if (!anchor.isConnected)
+      if (!anchor.isConnected) {
         this.shadowRoot!.appendChild(anchor);
+      }
 
-      console.log('Attempting to present in AR with Quick Look...');
       anchor.click();
       anchor.removeChild(img);
       if (generateUsdz) {
@@ -479,6 +496,10 @@ configuration or device capabilities');
 
       updateSourceProgress(0.2);
 
+      const usdzOptions = this.arPlacement === 'wall' ?
+          {includeAnchoringProperties: false} :
+          {};
+
       const exporter = new USDZExporter();
 
       const exportGroup = new Object3D();
@@ -490,15 +511,23 @@ configuration or device capabilities');
       }
       exportGroup.updateWorldMatrix(false, true);
 
-      const arraybuffer = await exporter.parseAsync(exportGroup, {
-        maxTextureSize: isNaN(this.arUsdzMaxTextureSize as any) ?
-            Infinity :
-            Math.max(parseInt(this.arUsdzMaxTextureSize), 16),
-      });
-
-      for (const m of models) {
-        exportGroup.remove(m);
-        target.add(m);
+      let arraybuffer: ArrayBuffer;
+      try {
+        arraybuffer = await exporter.parseAsync(exportGroup, {
+          ...usdzOptions,
+          maxTextureSize: isNaN(this.arUsdzMaxTextureSize as any) ?
+              Infinity :
+              Math.max(parseInt(this.arUsdzMaxTextureSize), 16),
+        });
+      } finally {
+        for (const m of models) {
+          exportGroup.remove(m);
+          target.add(m);
+        }
+        if (shadow != null) {
+          shadow.visible = visible;
+        }
+        updateSourceProgress(1);
       }
 
       const blob = new Blob([arraybuffer], {
@@ -506,12 +535,6 @@ configuration or device capabilities');
       });
 
       const url = URL.createObjectURL(blob);
-
-      updateSourceProgress(1);
-
-      if (shadow != null) {
-        shadow.visible = visible;
-      }
 
       return url;
     }

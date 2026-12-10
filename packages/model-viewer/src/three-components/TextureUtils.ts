@@ -15,7 +15,7 @@
 
 import {GainMapDecoderMaterial, HDRJPGLoader, QuadRenderer} from '@monogrid/gainmap-js';
 import {BackSide, BoxGeometry, CubeCamera, CubeTexture, DataTexture, EquirectangularReflectionMapping, HalfFloatType, LinearSRGBColorSpace, Loader, Mesh, NoBlending, NoToneMapping, RGBAFormat, Scene, ShaderMaterial, SRGBColorSpace, Texture, TextureLoader, Vector3, WebGLCubeRenderTarget, WebGLRenderer} from 'three';
-import {HDRLoader} from 'three/examples/jsm/loaders/HDRLoader.js';
+import {RGBELoader} from 'three/examples/jsm/loaders/RGBELoader.js';
 
 import {deserializeUrl, timePasses} from '../utilities.js';
 
@@ -36,11 +36,11 @@ const HDR_FILE_RE = /\.hdr(\.js)?$/;
 const KTX2_FILE_RE = /\.ktx2(\?|#|$)/;
 
 export default class TextureUtils {
-  public lottieLoaderUrl = '';
+  lottieLoaderUrl = '';
 
   private _ldrLoader: TextureLoader|null = null;
   private _imageLoader: HDRJPGLoader|null = null;
-  private _hdrLoader: HDRLoader|null = null;
+  private _hdrLoader: RGBELoader|null = null;
   private _lottieLoader: Loader|null = null;
 
   private generatedEnvironmentMap: Promise<CubeTexture>|null = null;
@@ -70,9 +70,9 @@ export default class TextureUtils {
     return this._imageLoader;
   }
 
-  private hdrLoader(withCredentials: boolean): HDRLoader {
+  private hdrLoader(withCredentials: boolean): RGBELoader {
     if (this._hdrLoader == null) {
-      this._hdrLoader = new HDRLoader();
+      this._hdrLoader = new RGBELoader();
       this._hdrLoader.setDataType(HalfFloatType);
     }
     this._hdrLoader.setWithCredentials(withCredentials);
@@ -136,12 +136,39 @@ export default class TextureUtils {
       const texture: Texture = await new Promise<Texture>(
           (resolve, reject) => loader.load(
               url,
-              (result) => {
+              (result: any) => {
                 const {renderTarget} =
                     result as QuadRenderer<1016, GainMapDecoderMaterial>;
                 if (renderTarget != null) {
-                  const {texture} = renderTarget;
-                  result.dispose(false);
+                  let texture: Texture;
+                  try {
+                    const dataTexture = result.toDataTexture();
+                    dataTexture.needsUpdate = true;
+                    const data = dataTexture.image.data as ArrayLike<number>;
+                    let hasContent = false;
+                    const len = data.length;
+                    for (let i = 0; i < len; i++) {
+                      if (data[i] !== 0) {
+                        hasContent = true;
+                        break;
+                      }
+                    }
+                    if (hasContent) {
+                      texture = dataTexture;
+                      result.dispose(true);
+                    } else {
+                      console.warn(
+                          'Decoded DataTexture is completely black, falling back to render target texture.');
+                      texture = renderTarget.texture;
+                      result.dispose(false);
+                    }
+                  } catch (e) {
+                    console.warn(
+                        'Failed to convert gainmap to DataTexture, falling back to render target texture:',
+                        e);
+                    texture = renderTarget.texture;
+                    result.dispose(false);
+                  }
                   resolve(texture);
                 } else {
                   resolve(result as DataTexture);
@@ -157,7 +184,7 @@ export default class TextureUtils {
       texture.name = url;
       texture.mapping = EquirectangularReflectionMapping;
 
-      if (!isHDR) {
+      if (!isHDR && texture.type !== HalfFloatType) {
         texture.colorSpace = SRGBColorSpace;
       }
 
@@ -189,16 +216,16 @@ export default class TextureUtils {
     let environmentMapLoads: Promise<Texture>;
 
     // If we have a skybox URL, attempt to load it as a cubemap
-    if (!!skyboxUrl) {
+    if (skyboxUrl) {
       skyboxLoads = this.loadEquirectFromUrl(
           skyboxUrl, withCredentials, progressCallback);
     }
 
-    if (!!environmentMapUrl) {
+    if (environmentMapUrl) {
       // We have an available environment map URL
       environmentMapLoads = this.loadEquirectFromUrl(
           environmentMapUrl, withCredentials, progressCallback);
-    } else if (!!skyboxUrl) {
+    } else if (skyboxUrl) {
       // Fallback to deriving the environment map from an available skybox
       environmentMapLoads = this.loadEquirectFromUrl(
           skyboxUrl, withCredentials, progressCallback);
@@ -230,6 +257,13 @@ export default class TextureUtils {
           this.loadEquirect(url, withCredentials, progressCallback);
 
       this.skyboxCache.set(url, skyboxMapLoads);
+
+      // Do not keep a failed load, or the same URL could never be retried.
+      skyboxMapLoads.catch(() => {
+        if (this.skyboxCache.get(url) === skyboxMapLoads) {
+          this.skyboxCache.delete(url);
+        }
+      });
     }
 
     return this.skyboxCache.get(url)!;
@@ -338,7 +372,7 @@ export default class TextureUtils {
       const weight = Math.exp(-x * x / 2);
       weights.push(weight);
 
-      if (i == 0) {
+      if (i === 0) {
         sum += weight;
 
       } else if (i < samples) {
@@ -380,66 +414,66 @@ export default class TextureUtils {
       },
 
       vertexShader: /* glsl */ `
-      
+
       varying vec3 vOutputDirection;
-  
+
       void main() {
-  
+
         vOutputDirection = vec3( position );
         gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
-  
+
       }
     `,
 
       fragmentShader: /* glsl */ `
         varying vec3 vOutputDirection;
-  
+
         uniform samplerCube envMap;
         uniform int samples;
         uniform float weights[ n ];
         uniform bool latitudinal;
         uniform float dTheta;
         uniform vec3 poleAxis;
-  
+
         vec3 getSample( float theta, vec3 axis ) {
-  
+
           float cosTheta = cos( theta );
           // Rodrigues' axis-angle rotation
           vec3 sampleDirection = vOutputDirection * cosTheta
             + cross( axis, vOutputDirection ) * sin( theta )
             + axis * dot( axis, vOutputDirection ) * ( 1.0 - cosTheta );
-  
+
           return vec3( textureCube( envMap, sampleDirection ) );
-  
+
         }
-  
+
         void main() {
-  
+
           vec3 axis = latitudinal ? poleAxis : cross( poleAxis, vOutputDirection );
-  
+
           if ( all( equal( axis, vec3( 0.0 ) ) ) ) {
-  
+
             axis = vec3( vOutputDirection.z, 0.0, - vOutputDirection.x );
-  
+
           }
-  
+
           axis = normalize( axis );
-  
+
           gl_FragColor = vec4( 0.0, 0.0, 0.0, 1.0 );
           gl_FragColor.rgb += weights[ 0 ] * getSample( 0.0, axis );
-  
+
           for ( int i = 1; i < n; i++ ) {
-  
+
             if ( i >= samples ) {
-  
+
               break;
-  
+
             }
-  
+
             float theta = dTheta * float( i );
             gl_FragColor.rgb += weights[ i ] * getSample( -1.0 * theta, axis );
             gl_FragColor.rgb += weights[ i ] * getSample( theta, axis );
-  
+
           }
         }
       `,

@@ -1,6 +1,6 @@
 {
   "name": "@google/model-viewer",
-  "version": "4.2.0",
+  "version": "4.4.0",
   "description": "Easily display interactive 3D models on the web and in AR!",
   "repository": "https://github.com/google/model-viewer",
   "bugs": {
@@ -65,7 +65,9 @@
     "watch:rollup": "rollup -c -w --environment NODE_ENV:production",
     "watch:rollup:dev": "rollup -c -w --environment NODE_ENV:development",
     "watch:test": "web-test-runner --playwright --browsers chromium --watch",
-    "build:dev:serve": "npm run build:dev && npm run serve"
+    "build:dev:serve": "npm run build:dev && npm run serve",
+    "release:exit-gate": "npx --yes google-artifactregistry-auth --repo-config=.npmrc --credential-config=$HOME/.npmrc && npm publish && VERSION=$(node -p \"require('./package.json').version\") && printf '{\"publish_all\":false,\"publishing_groups\":[{\"namespace\":\"@google\",\"packages\":[{\"name\":\"model-viewer\",\"version\":\"%s\"}]}]}\\n' \"$VERSION\" > /tmp/model-viewer-manifest-$VERSION.json && gcloud storage cp /tmp/model-viewer-manifest-$VERSION.json gs://oss-exit-gate-prod-projects-bucket/model-viewer/npm/manifests/manifest-$VERSION-$(date +%s).json",
+    "release:exit-gate:canary": "npx --yes google-artifactregistry-auth --repo-config=.npmrc --credential-config=$HOME/.npmrc && npm publish --tag canary && VERSION=$(node -p \"require('./package.json').version\") && printf '{\"publish_all\":false,\"publishing_groups\":[{\"namespace\":\"@google\",\"packages\":[{\"name\":\"model-viewer\",\"version\":\"%s\"}]}],\"registry_config\":{\"npm\":{\"tags\":[\"canary\"]}}}\\n' \"$VERSION\" > /tmp/model-viewer-manifest-$VERSION.json && gcloud storage cp /tmp/model-viewer-manifest-$VERSION.json gs://oss-exit-gate-prod-projects-bucket/model-viewer/npm/manifests/manifest-$VERSION-$(date +%s).json"
   },
   "keywords": [
     "ar",
@@ -87,33 +89,34 @@
     "lit": "^3.2.1"
   },
   "peerDependencies": {
-    "three": "^0.182.0"
+    "three": "^0.183.0"
   },
   "devDependencies": {
     "@rollup/plugin-commonjs": "^28.0.3",
     "@rollup/plugin-node-resolve": "^16.0.0",
     "@rollup/plugin-replace": "^6.0.2",
     "@rollup/plugin-swc": "^0.4.0",
-    "@rollup/plugin-terser": "^0.4.4",
+    "@rollup/plugin-terser": "^1.0.2",
     "@swc/core": "^1.11.8",
     "@types/mocha": "^10.0.10",
     "@types/pngjs": "^6.0.5",
-    "@types/three": "^0.182.0",
+    "@types/three": "^0.183.0",
     "@ungap/event-target": "^0.2.4",
-    "@web/test-runner": "^0.20.0",
-    "@web/test-runner-playwright": "^0.11.0",
+    "@web/test-runner": "^1.0.1",
+    "@web/test-runner-playwright": "^1.0.2",
     "chai": "^5.2.0",
     "http-server": "^14.1.1",
-    "mocha": "^11.1.0",
+    "mocha": "^12.0.3",
     "npm-run-all": "^4.1.5",
     "rollup": "^4.59.0",
     "rollup-plugin-cleanup": "^3.2.1",
     "rollup-plugin-dts": "^6.1.1",
     "rollup-plugin-polyfill": "^4.2.0",
-    "three": "^0.182.0",
+    "three": "^0.183.0",
     "typescript": "5.8.2"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "registry": "https://us-npm.pkg.dev/oss-exit-gate-prod/model-viewer--npm/"
   }
 }

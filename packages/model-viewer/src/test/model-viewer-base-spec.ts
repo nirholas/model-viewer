@@ -118,6 +118,13 @@ suite('ModelViewerElementBase', () => {
       expect((event as any).detail.type).to.be.eq('loadfailure');
     });
 
+    test('does not reference an SVG mask from its shadow root', () => {
+      // Chromium keeps the shadow tree of a removed element alive when a
+      // mask is referenced as url(#id) inside of it.
+      expect(element.shadowRoot!.querySelectorAll('mask, [mask]').length)
+          .to.be.equal(0);
+    });
+
     test('when losing the GL context, dispatches an error event', async () => {
       const {threeRenderer, canvas3D} = Renderer.singleton;
 
@@ -159,7 +166,7 @@ suite('ModelViewerElementBase', () => {
 
       suite('toDataURL', () => {
         test('produces a URL-compatible string', () => {
-          const dataUrlMatcher = /^data\:image\//;
+          const dataUrlMatcher = /^data:image\//;
           expect(dataUrlMatcher.test(element.toDataURL())).to.be.true;
         });
       });
@@ -173,7 +180,7 @@ suite('ModelViewerElementBase', () => {
         test('can convert blob to object URL', async () => {
           const blob = await element.toBlob();
           const objectUrl = URL.createObjectURL(blob);
-          const objectUrlMatcher = /^blob\:/;
+          const objectUrlMatcher = /^blob:/;
           expect(objectUrlMatcher.test(objectUrl)).to.be.true;
         });
 
@@ -197,14 +204,14 @@ suite('ModelViewerElementBase', () => {
   });
 
   suite('orchestrates rendering', () => {
-    let elements: Array<ModelViewerElement> = [];
+    const elements: Array<ModelViewerElement> = [];
 
     setup(async () => {
       elements.push(new ModelViewerElement());
       elements.push(new ModelViewerElement());
       elements.push(new ModelViewerElement());
 
-      for (let element of elements) {
+      for (const element of elements) {
         element.style.position = 'relative';
         element.style.marginBottom = '100vh';
         element.src = assetPath('models/cube.gltf');

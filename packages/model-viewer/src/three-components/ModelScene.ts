@@ -120,6 +120,12 @@ export class ModelScene extends Scene {
   private boundsAndShadowDirty = false;
   private mixers: AnimationMixer[] = [];
   private mixerPausedStates: boolean[] = [];
+  // Mixer event subscriptions are kept so they can be re-applied to the mixers
+  // that are recreated on every setSource() (one per loaded glTF).
+  private mixerEventSubscriptions: Array<{
+    event: keyof AnimationMixerEventMap,
+    callback: (...args: any[]) => void
+  }> = [];
   private cancelPendingSourceChange: (() => void)|null = null;
   private animationsByName: Map<string, AnimationClip> = new Map();
   private currentAnimationActions: (AnimationAction|null)[] = [];
@@ -239,10 +245,12 @@ export class ModelScene extends Scene {
 
     try {
       const urlsToLoad: string[] = [];
-      if (url)
+      if (url) {
         urlsToLoad.push(url);
-      if (extraUrls)
+      }
+      if (extraUrls) {
         urlsToLoad.push(...extraUrls);
+      }
 
       if (urlsToLoad.length > 0) {
         gltfs =
@@ -281,11 +289,11 @@ export class ModelScene extends Scene {
       if (gltf != null) {
         this._models.push(gltf.scene);
         this.target.add(gltf.scene);
-        this.mixers.push(new AnimationMixer(gltf.scene));
+        this.mixers.push(this.createMixer(gltf.scene));
         this.mixerPausedStates.push(false);
         this.currentAnimationActions.push(null);
       } else {
-        this.mixers.push(new AnimationMixer(this.target));
+        this.mixers.push(this.createMixer(this.target));
         this.mixerPausedStates.push(false);
         this.currentAnimationActions.push(null);
       }
@@ -323,19 +331,32 @@ export class ModelScene extends Scene {
   }
 
   updateModelTransforms(
-      index: number, offset?: string|null, _orientation?: string|null,
+      index: number, offset?: string|null, orientation?: string|null,
       scale?: string|null) {
     const model = this._models[index];
-    if (!model)
+    if (!model) {
       return;
+    }
 
     if (offset) {
-      const parts = offset.split(' ')
-                        .map(s => s.trim())
-                        .filter(s => s.length > 0)
-                        .map(Number);
-      if (parts.length === 3 && !parts.some(isNaN)) {
-        model.position.set(parts[0], parts[1], parts[2]);
+      const terms = parseExpressions(offset)[0]
+                        .terms as [NumberNode, NumberNode, NumberNode];
+      if (terms.length >= 3) {
+        const x = normalizeUnit(terms[0]).number;
+        const y = normalizeUnit(terms[1]).number;
+        const z = normalizeUnit(terms[2]).number;
+        model.position.set(x, y, z);
+      }
+    }
+
+    if (orientation) {
+      const terms = parseExpressions(orientation)[0]
+                        .terms as [NumberNode, NumberNode, NumberNode];
+      if (terms.length >= 3) {
+        const roll = normalizeUnit(terms[0]).number;
+        const pitch = normalizeUnit(terms[1]).number;
+        const yaw = normalizeUnit(terms[2]).number;
+        model.quaternion.setFromEuler(new Euler(pitch, yaw, roll, 'YXZ'));
       }
     }
 
@@ -378,6 +399,7 @@ export class ModelScene extends Scene {
 
   reset() {
     this.url = null;
+    this.extraUrls = [];
     this.renderCount = 0;
     this.queueRender();
     if (this.shadow != null) {
@@ -387,15 +409,17 @@ export class ModelScene extends Scene {
 
     const {_models} = this;
     for (const mod of _models) {
-      if (mod != null)
+      if (mod != null) {
         mod.removeFromParent();
+      }
     }
     this._models = [];
 
     const gltfs = this._currentGLTFs;
     for (const gltf of gltfs) {
-      if (gltf != null)
+      if (gltf != null) {
         gltf.dispose();
+      }
     }
     this._currentGLTFs = [];
 
@@ -412,6 +436,9 @@ export class ModelScene extends Scene {
     }
     this.mixers = [];
     this.mixerPausedStates = [];
+    // The actions of these animations were discarded with the mixers above
+    this.appendedAnimations = [];
+    this.markedAnimations = [];
   }
 
   dispose() {
@@ -877,13 +904,15 @@ export class ModelScene extends Scene {
 
     for (let i = startIndex; i < endIndex; i++) {
       const gltf = this._currentGLTFs[i];
-      if (gltf == null)
+      if (gltf == null) {
         continue;
+      }
 
       // Collect animations specific to this model
       const animations = gltf.animations || [];
-      if (animations.length === 0)
+      if (animations.length === 0) {
         continue;
+      }
 
       let animationClip = null;
 
@@ -931,7 +960,7 @@ export class ModelScene extends Scene {
             action.crossFadeFrom(lastAnimationAction, crossfadeTime, false);
           } else if (
               this.animationTimeScale > 0 &&
-              this.animationTime == this.duration) {
+              this.animationTime === this.duration) {
             this.animationTime = 0;
           }
         }
@@ -979,13 +1008,17 @@ export class ModelScene extends Scene {
         }
         repetitionCount = Math.max(parseInt(repetitionCount), 1);
       }
-    } else if (typeof repetitionCount === 'number' && repetitionCount < 1) {
-      repetitionCount = 1;
-      console.warn(`Invalid repetitionCount value: ${
-          repetitionCount}. Using  1 value as minimum.`);
+    } else if (typeof repetitionCount === 'number' && !isNaN(repetitionCount)) {
+      // A valid number >= 1 (including Infinity) is left untouched.
+      if (repetitionCount < 1) {
+        console.warn(`Invalid repetitionCount value: ${
+            repetitionCount}. Using 1 as minimum.`);
+        repetitionCount = 1;
+      }
     } else {
       console.warn(`Invalid repetitionCount value: ${
           repetitionCount}. Using default: Infinity`);
+      repetitionCount = Infinity;
     }
 
     if (repetitionCount === 1 && loopMode !== LoopOnce) {
@@ -1092,7 +1125,7 @@ export class ModelScene extends Scene {
         }
 
         if (!action.isRunning()) {
-          if (action.time == animationClip.duration) {
+          if (action.time === animationClip.duration) {
             action.stop();
           }
           action.setLoop(loopMode, repetitionCount);
@@ -1271,9 +1304,23 @@ export class ModelScene extends Scene {
 
   subscribeMixerEvent(
       event: keyof AnimationMixerEventMap, callback: (...args: any[]) => void) {
+    // Remember the subscription so it survives the mixers being recreated on
+    // the next setSource(), then apply it to the mixers that already exist.
+    this.mixerEventSubscriptions.push({event, callback});
     for (const mixer of this.mixers) {
       mixer.addEventListener(event, callback);
     }
+  }
+
+  // Creates an AnimationMixer with the currently subscribed events already
+  // attached, so events (e.g. 'finished', 'loop') keep firing after a new
+  // model is loaded.
+  private createMixer(root: Object3D): AnimationMixer {
+    const mixer = new AnimationMixer(root);
+    for (const {event, callback} of this.mixerEventSubscriptions) {
+      mixer.addEventListener(event, callback);
+    }
+    return mixer;
   }
 
   /**
@@ -1292,7 +1339,7 @@ export class ModelScene extends Scene {
   renderShadow(renderer: WebGLRenderer) {
     this.updateBoundingBoxAndShadowIfDirty();
     const shadow = this.shadow;
-    if (shadow != null && shadow.needsUpdate == true) {
+    if (shadow != null && shadow.needsUpdate === true) {
       shadow.render(renderer, this);
       shadow.needsUpdate = false;
     }
@@ -1367,8 +1414,9 @@ export class ModelScene extends Scene {
     let current: Object3D|null = hit.object;
     while (current != null) {
       const idx = this.models.indexOf(current);
-      if (idx !== -1)
+      if (idx !== -1) {
         return idx;
+      }
       current = current.parent;
     }
     return 0;  // Default to primary model if not found
@@ -1426,8 +1474,9 @@ export class ModelScene extends Scene {
     }
 
     const node = model[$nodeFromPoint](hit);
-    if (node == null)
+    if (node == null) {
       return null;
+    }
     const {meshes, primitives} = node.mesh.userData.associations;
 
     const va = new Vector3();
